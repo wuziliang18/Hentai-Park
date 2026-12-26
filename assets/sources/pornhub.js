@@ -9,7 +9,7 @@ Park.register({
     "ru": {"成人视频播放数据解析失败": "Не удалось разобрать данные воспроизведения видео для взрослых", "综合成人视频，支持推荐、搜索和多清晰度播放": "Видео для взрослых с рекомендациями, поиском и выбором качества"},
     "ar": {"成人视频播放数据解析失败": "تعذر تحليل بيانات تشغيل الفيديو للبالغين", "综合成人视频，支持推荐、搜索和多清晰度播放": "فيديوهات للبالغين مع توصيات وبحث وخيارات جودة متعددة"},
   },
-  key: 'pornhub', name: 'Pornhub', version: '0.0.16', minAppVersion: '0.13.6', type: 'video', category: 'adult',
+  key: 'pornhub', name: 'Pornhub', version: '0.0.17', minAppVersion: '0.13.6', type: 'video', category: 'adult',
   color: '#FF9900', description: '综合成人视频，支持推荐、搜索和多清晰度播放',
   homepage: 'https://www.pornhub.com', domains: ['pornhub.com'], language: 'en',
   network: {mode: 'auto', origin: 'https://www.pornhub.com', vpnHint: true},
@@ -56,6 +56,96 @@ Park.register({
         views: Park.utils.parseCount(Park.html.text(c.querySelector('.views var, .videoViews'))), uploader: Park.html.text(c.querySelector('.usernameWrap a, .uploaderLink'))});
     }
     return items;
+  },
+  account: {
+    type: 'cookies', title: 'Pornhub 账号',
+    hint: '在浏览器登录 pornhub.com，开发者工具 Network 里任选一个 pornhub.com 请求，复制请求头 Cookie 的整行值粘贴到这里。登录后可以收藏原站视频，并在书库的「站点收藏」查看。',
+    loginUrl: 'https://www.pornhub.com/login', cookieUrl: 'https://www.pornhub.com',
+    fields: [{key: 'cookie', label: 'Cookie', secret: true}],
+    async login(values) {
+      // 粘贴的是整行 Cookie 请求头；网页登录给的是 Cookie 名值表。
+      let cookies = values;
+      if (typeof values.cookie === 'string') {
+        cookies = {};
+        for (const part of values.cookie.replace(/^\s*cookie\s*:/i, '').split(';')) {
+          const at = part.indexOf('='), name = part.slice(0, at).trim(), value = part.slice(at + 1).trim();
+          // 应用的 Cookie 罐整批拒收含引号、逗号等字符的值；这类（如 g_state）不是登录会话所需，跳过。
+          if (at > 0 && /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name) && /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*$/.test(value)) cookies[name] = value;
+        }
+        if (!Object.keys(cookies).length) throw Park.error('LOGIN_REQUIRED', 'Cookie 格式无效');
+      }
+      await this.cookies.set(this.BASE, cookies);
+      const status = await this.account.status.call(this);
+      if (!status.loggedIn) throw Park.error('LOGIN_REQUIRED', '请先登录');
+      return {name: status.name};
+    },
+    async logout() { await this.cookies.clear(this.BASE); },
+    async status() {
+      const name = await this.currentUser();
+      return name ? {loggedIn: true, name} : {loggedIn: false};
+    },
+  },
+  async currentUser() {
+    const {html, doc} = await this.getPage(this.BASE + '/');
+    // 手机版页面写 'isLoggedIn' : '0'，桌面版写 isLogged = 0。
+    const flag = /['"]isLoggedIn['"]\s*:\s*['"]?(\d)/.exec(html) || /\bisLogged\s*=\s*(\d)/.exec(html);
+    if (!flag) throw Park.error('PARSE', '原站互动数据无效');
+    if (flag[1] !== '1') return '';
+    // 卡片里也有上传者的 /users/ 链接，只认收藏入口和页头的个人菜单。
+    const link = doc.querySelector('a[href$="/videos/favorites"]') ||
+      doc.querySelector('#headerContainer a[href^="/users/"], #profileMenuDropdown a[href^="/users/"], header a[href^="/users/"]');
+    const name = /^(?:https:\/\/[a-z.]*pornhub\.com)?\/users\/([A-Za-z0-9_-]{1,64})(?:[/?#]|$)/.exec(link?.getAttribute('href') || '')?.[1];
+    if (!name) throw Park.error('PARSE', '未找到当前账号');
+    return name;
+  },
+  // 页面脚本里的对象字面量是合法 JSON，按括号配对截取，字符串里的括号不计。
+  pageObject(html, name) {
+    const at = html.search(new RegExp('\\b' + name + '\\s*=\\s*\\{'));
+    if (at < 0) throw Park.error('PARSE', '原站互动数据无效');
+    const start = html.indexOf('{', at);
+    let depth = 0, quoted = false;
+    for (let i = start; i < html.length && i < start + 65536; i++) {
+      const c = html[i];
+      if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; continue; }
+      if (c === '"') quoted = true;
+      else if (c === '{') depth++;
+      else if (c === '}' && --depth === 0) {
+        try { return JSON.parse(html.slice(start, i + 1)); } catch (_) { break; }
+      }
+    }
+    throw Park.error('PARSE', '原站互动数据无效');
+  },
+  async favoriteState(id) {
+    const vkey = this.validId(id), {html} = await this.getPage(this.BASE + '/view_video.php?viewkey=' + vkey);
+    // 手机版用 VIDEO_SHOW，桌面版用 WIDGET_RATINGS_LIKE_FAV。
+    const mobile = /\bVIDEO_SHOW\s*=\s*\{/.test(html) && !/\bWIDGET_RATINGS_LIKE_FAV\s*=\s*\{/.test(html);
+    const state = this.pageObject(html, mobile ? 'VIDEO_SHOW' : 'WIDGET_RATINGS_LIKE_FAV');
+    if (!(mobile ? state.isUserLogged : state.loggedIn)) throw Park.error('LOGIN_REQUIRED', '请先登录');
+    const item = mobile ? state.videoId : state.itemIdNum;
+    if (!Number.isInteger(item) || typeof state.token !== 'string' || !state.token) throw Park.error('PARSE', '原站互动数据无效');
+    return {item, vkey, token: state.token, favorite: !!state.isFavourite};
+  },
+  async interaction(id, req = {}) {
+    let state = await this.favoriteState(id);
+    if (req.value === undefined) return [{type: 'favorite', value: state.favorite}];
+    if (req.type !== 'favorite' || typeof req.value !== 'boolean') throw Park.error('CONFIG', '原站互动数据无效');
+    if (state.favorite !== req.value) {
+      const res = await this.http.post(this.BASE + '/video/favourite', {
+        form: {id: String(state.item), token: state.token, toggle: req.value ? '1' : '0', vkey: state.vkey},
+        headers: {Referer: this.BASE + '/view_video.php?viewkey=' + id, 'X-Requested-With': 'XMLHttpRequest'}});
+      if (res.status === 401 || res.status === 403) throw Park.error('LOGIN_REQUIRED', '请先登录');
+      if (!res.ok) throw Park.error('AUTH', '原站操作未成功，请重试');
+      state = await this.favoriteState(id);
+      if (state.favorite !== req.value) throw Park.error('AUTH', '原站操作未成功，请重试');
+    }
+    return [{type: 'favorite', value: state.favorite}];
+  },
+  async favoriteFolders() { return [{id: 'videos', name: '收藏的视频'}]; },
+  async favorites({folder, page = 1, cursor} = {}) {
+    if (folder != null && folder !== 'videos') throw Park.error('CONFIG', '原站互动数据无效');
+    const name = await this.currentUser();
+    if (!name) throw Park.error('LOGIN_REQUIRED', '请先登录');
+    return this.listing(this.BASE + '/users/' + name + '/videos/favorites', {page, cursor}, 'feed');
   },
   async listing(url, req, kind) {
     const page = Math.max(1, Math.floor(Number(req.page) || 1));

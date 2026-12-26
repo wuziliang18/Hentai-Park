@@ -229,6 +229,7 @@ import SwiftUI
         .sheet(item: $selected) { site in
             SiteFavoritesSheet(session: session, library: library, site: site,
                                locale: locale, incognito: incognito, tr: tr)
+                .parkPageSheetFrame()
         }
         .onReceive(NotificationCenter.default.publisher(for: .parkHomeSiteVisibilityChanged)) { _ in
             selected = nil

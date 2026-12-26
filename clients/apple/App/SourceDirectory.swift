@@ -1383,6 +1383,21 @@ enum SourceResultsMerge {
             searchField
           }
           controlsBar
+          if !searching, startingLink == nil, let feed, let catalog {
+            FeedChoiceChips(definitions: definitions, values: filters[scope] ?? SiteBrowseOptions.defaults(definitions),
+              localize: catalog.localized,
+              query: { option, values in
+                SiteFilterQuery(source: site.key, feed: feed, keyword: keyword, option: option, values: values, definitions: definitions)
+              },
+              load: { query in
+                try await prompt.perform { ticket in try await session.filterChoices(library, query: query, confirmation: ticket) }
+              },
+              select: { values in
+                filters[scope] = values
+                restartResults()
+              })
+            .id(scope)
+          }
           if let randomError { Text(tr(randomError)).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
           GeometryReader { proxy in resultsList(width: proxy.size.width) }
         }
@@ -3151,5 +3166,67 @@ private struct AuthorPlayRequest: Identifiable {
       refreshing = false
     } catch { if !Task.isCancelled { problem = siteMessage(error) } }
     if !Task.isCancelled { loading = false }
+  }
+}
+
+/// 把当前标签页的动态单选筛选（如分类）平铺成按钮行，不必打开筛选表单。
+@MainActor private struct FeedChoiceChips: View {
+  let definitions: [PluginOption]
+  let values: [String: PluginOptionValue]
+  let localize: (String) -> String
+  let query: (PluginOption, [String: PluginOptionValue]) -> SiteFilterQuery?
+  let load: (SiteFilterQuery) async throws -> [PluginOption.Choice]
+  let select: ([String: PluginOptionValue]) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      ForEach(definitions.filter { $0.dynamic == true && $0.type != "multi" && $0.secret != true && $0.keywordDependent != true }) { option in
+        if let request = query(option, values) {
+          FeedChoiceRow(request: request, selected: values[option.key] ?? option.defaultValue, localize: localize, load: load) { value in
+            var next = values
+            next[option.key] = value
+            // 上级变了，依赖它的下级回到默认值，避免带着不属于新上级的选项去请求。
+            var changed: Set<String> = [option.key]
+            while let child = definitions.first(where: { !changed.contains($0.key) && !Set($0.dependsOn ?? []).isDisjoint(with: changed) }) {
+              next[child.key] = child.defaultValue ?? PluginOptionValue.none
+              changed.insert(child.key)
+            }
+            select(next)
+          }
+        }
+      }
+    }
+  }
+}
+
+@MainActor private struct FeedChoiceRow: View {
+  let request: SiteFilterQuery
+  let selected: PluginOptionValue?
+  let localize: (String) -> String
+  let load: (SiteFilterQuery) async throws -> [PluginOption.Choice]
+  let pick: (PluginOptionValue) -> Void
+  @State private var choices: [PluginOption.Choice] = []
+
+  var body: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
+          let active = choice.value == selected
+          Button { if !active { pick(choice.value) } } label: {
+            Text(localize(choice.label))
+              .font(.caption.weight(active ? .semibold : .regular))
+              .foregroundStyle(active ? Color.white : Color.primary)
+              .padding(.horizontal, 10).padding(.vertical, 5)
+              .background(Capsule().fill(active ? Color.accentColor : Color.secondary.opacity(0.15)))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.horizontal)
+    }
+    .frame(height: choices.isEmpty ? 0 : 30)
+    .task(id: request) {
+      do { choices = try await load(request) } catch { if !Task.isCancelled { choices = [] } }
+    }
   }
 }
