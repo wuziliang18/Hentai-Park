@@ -2632,9 +2632,7 @@ private struct HomeShelfViewport: ViewModifier {
         .sheet(item: $selected) { work in
             SiteDetails(session: session, library: library, site: site, workId: work.id, preview: showingSnapshot ? nil : work, locale: locale,
                         incognito: incognito, tr: tr, close: { selected = nil })
-            #if os(macOS)
-            .frame(minWidth: 440, minHeight: 360)
-            #endif
+            .parkPageSheetFrame()
         }
     }
 }

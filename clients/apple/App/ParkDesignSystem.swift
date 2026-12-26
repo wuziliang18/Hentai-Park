@@ -1441,6 +1441,15 @@ extension View {
     func parkPageSurface() -> some View {
         modifier(ParkPageSurfaceModifier())
     }
+
+    /// macOS sheets take their content's ideal size; full pages such as the video player report almost no height.
+    @ViewBuilder func parkPageSheetFrame() -> some View {
+        #if os(macOS)
+        frame(minWidth: 640, idealWidth: 960, minHeight: 480, idealHeight: 720)
+        #else
+        self
+        #endif
+    }
 }
 
 struct ParkPrimaryPillButtonStyle: ButtonStyle {

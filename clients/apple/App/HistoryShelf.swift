@@ -315,6 +315,7 @@ import SwiftUI
         .sheet(item: $selected) { work in
             SiteDetails(session: session, library: library, site: site, workId: work.id, preview: work,
                         locale: locale, incognito: incognito, tr: tr, close: { selected = nil })
+            .parkPageSheetFrame()
         }
         .sheet(isPresented: $login) {
             SiteSettingsPage(session: session, library: library, site: site, locale: locale,

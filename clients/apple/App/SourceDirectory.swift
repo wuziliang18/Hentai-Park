@@ -2377,15 +2377,18 @@ private enum DetailDestination: Hashable, Identifiable {
       case .existing(let source, let id, let title):
         AnyView(StoredSiteDetails(session: session, source: source, workId: id, title: title, locale: locale,
           incognito: incognito, tr: tr, back: { destination = nil }))
+          .parkPageSheetFrame()
       case .category(let folders):
         FavoriteFolderSelection(folders: folders, saving: saving, failed: saveFailed, tr: tr,
           cancel: { destination = nil }, save: { changeFavorite(to: true, checkSimilar: false, categories: $0) })
       case .author(let link, let label):
         AnyView(ContentLinkDestination(session: session, library: library, site: site, address: link, locale: locale,
           incognito: incognito, tr: tr, authorLabel: label, close: { destination = nil }))
+          .parkPageSheetFrame()
       case .search(let tag):
         AnyView(SourceResults(session: session, library: library, site: site, locale: locale, incognito: incognito,
           tr: tr, startingTag: tag, close: { destination = nil }))
+          .parkPageSheetFrame()
       case .editions(let code):
         AnyView(AggregateSearchPage(session: session, locale: locale, incognito: incognito, tr: tr,
           back: { destination = nil }, initialKeyword: code, category: site.category))
@@ -2396,6 +2399,7 @@ private enum DetailDestination: Hashable, Identifiable {
     }.sheet(item: $relatedWork) { selected in
       AnyView(SiteDetails(session: session, library: library, site: site, workId: selected.id, preview: selected,
         locale: locale, incognito: incognito, tr: tr, close: { relatedWork = nil }).id(selected.id))
+        .parkPageSheetFrame()
     }.task(id: attempt) {
       guard detail == nil else { return }
       problem = nil
@@ -2951,6 +2955,7 @@ private struct AuthorPlayRequest: Identifiable {
       if let address = link {
         ContentLinkDestination(session: session, library: library, site: site, address: address, locale: locale,
           incognito: incognito, tr: tr, close: { link = nil })
+          .parkPageSheetFrame()
       }
     }
   }
